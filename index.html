@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Primal Fury</title>
+
+<style>
+body { margin: 0; overflow: hidden; background: black; }
+
+#video-container {
+    position: absolute;
+    bottom: 20px;
+    right: 20px;
+    width: 160px;
+    height: 120px;
+    border: 2px solid red;
+    transform: scaleX(-1);
+}
+
+video { width: 100%; height: 100%; object-fit: cover; }
+
+#ui {
+    position: absolute;
+    top: 20px;
+    left: 20px;
+    color: orange;
+    font-family: monospace;
+}
+</style>
+</head>
+
+<body>
+
+<div id="ui">
+<h2>🔥 PRIMAL FURY</h2>
+<p>Velocidad: <span id="speed">0</span></p>
+</div>
+
+<div id="video-container">
+<video id="webcam" autoplay playsinline></video>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { FaceLandmarker, FilesetResolver } from "vision";
+
+let faceLandmarker;
+let webcam = document.getElementById("webcam");
+let lastVideoTime = -1;
+
+// 🎮 ESCENA
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x220000);
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+camera.position.set(0, 3, 8);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+// 🔴 SUELO (lava)
+const grid = new THREE.GridHelper(100, 50, 0xff0000, 0xaa0000);
+scene.add(grid);
+
+// 🟡 ESFERA (jugador)
+const sphere = new THREE.Mesh(
+    new THREE.SphereGeometry(0.5, 32, 32),
+    new THREE.MeshStandardMaterial({ color: 0xffff00 })
+);
+sphere.position.y = 0.5;
+scene.add(sphere);
+
+// 🟧 ENEMIGO (cubo)
+const enemy = new THREE.Mesh(
+    new THREE.BoxGeometry(1,1,1),
+    new THREE.MeshStandardMaterial({ color: 0xff6600 })
+);
+enemy.position.set(0, 0.5, 5);
+scene.add(enemy);
+
+// 💡 LUCES
+scene.add(new THREE.PointLight(0xff5500, 5));
+scene.add(new THREE.AmbientLight(0x404040));
+
+// 🧠 IA
+async function setupIA() {
+    const resolver = await FilesetResolver.forVisionTasks(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm"
+    );
+
+    faceLandmarker = await FaceLandmarker.createFromOptions(resolver, {
+        baseOptions: {
+            modelAssetPath:
+            "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+        },
+        runningMode: "VIDEO",
+        numFaces: 1
+    });
+
+    startWebcam();
+}
+
+async function startWebcam() {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    webcam.srcObject = stream;
+
+    webcam.addEventListener("loadeddata", () => {
+        animate();
+    });
+}
+
+// 🎮 VARIABLES
+let speed = 0;
+
+// 🎬 LOOP
+function animate() {
+    const time = performance.now();
+
+    if (webcam.currentTime !== lastVideoTime) {
+        lastVideoTime = webcam.currentTime;
+
+        const results = faceLandmarker.detectForVideo(webcam, time);
+
+        if (results.faceLandmarks.length > 0) {
+            const face = results.faceLandmarks[0];
+
+            const nose = face[4];
+
+            // 🔥 VELOCIDAD (más suave)
+            speed = Math.max(0, (0.5 - nose.z) * 2);
+
+            document.getElementById("speed").innerText = speed.toFixed(2);
+
+            // 🌀 GIRO CORREGIDO
+            const turn = (0.5 - nose.x) * 6;
+            sphere.position.x = THREE.MathUtils.lerp(sphere.position.x, turn, 0.1);
+        }
+    }
+
+    // 🟡 Movimiento jugador
+    sphere.position.z -= speed * 0.03;
+
+    // 🟧 Enemigo constante
+    enemy.position.z -= 0.03;
+    enemy.position.x += (sphere.position.x - enemy.position.x) * 0.05;
+
+    // 🛣️ Suelo dinámico
+    grid.position.z += speed * 0.03;
+    if (grid.position.z > 2) grid.position.z = 0;
+
+    renderer.render(scene, camera);
+    requestAnimationFrame(animate);
+}
+
+// 🚀 START
+setupIA();
+
+// 🔄 Resize
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+
+</body>
+</html>
